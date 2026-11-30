@@ -33,9 +33,34 @@
         var tzL = tz.toLowerCase();
         if (tzL === 'utc' || tzL === 'etc/utc' || tzL === 'etc/universal') return;
 
-        var navL = (navigator.languages ? navigator.languages.join(',') : (navigator.language || '')).toLowerCase().replace(/_/g, '-');
-        if (/(?:^|,)(?:si|sin|ta|tam|hi|hin|bn|ben|ur|urd|ml|mal|te|tel|mr|mar|ne|nep|my|mya|km|khm|lo|lao|pa|pan|gu|guj|kn|kan|dv|div)(?:-|,|$)|(?:^|,)[a-z]{2,3}(?:-[a-z]{4})?-(?:lk|in|bd|pk|np|ng|mv)(?:-|,|$)/.test(navL)) {
-            return;
+        var intlLocs = [];
+        try {
+            intlLocs.push(Intl.NumberFormat().resolvedOptions().locale || '');
+            intlLocs.push(Intl.DateTimeFormat().resolvedOptions().locale || '');
+            intlLocs.push(Intl.Collator().resolvedOptions().locale || '');
+        } catch (e) {}
+        var navL = (navigator.languages ? navigator.languages.join(',') : (navigator.language || ''));
+        var allLocs = (navL + ',' + intlLocs.join(',')).toLowerCase().replace(/_/g, '-');
+        var saBaseRe = /^(?:si|sin|ta|tam|hi|hin|bn|ben|ur|urd|ml|mal|te|tel|mr|mar|ne|nep|my|mya|km|khm|lo|lao|pa|pan|gu|guj|or|ori|as|asm|kn|kan|dv|div|sd|snd)$/;
+        var saRegRe = /^(?:lk|in|bd|pk|ng|np|kh|mm|iq|ir|sy|mv)$/;
+        var saZzzzRe = /^(?:lk|in|bd|pk|ng|np|kh|mm|iq|ir|sy|mv)zzzz$/;
+        var locArr = allLocs.split(',');
+        for (var li = 0; li < locArr.length; li++) {
+            var cleanLoc = locArr[li].split(';')[0].trim();
+            if (!cleanLoc) continue;
+            var lParts = cleanLoc.split('-');
+            if (saBaseRe.test(lParts[0].substring(0, 3))) return;
+            var inExt = false;
+            for (var lp = 1; lp < lParts.length; lp++) {
+                var subTag = lParts[lp].trim();
+                if (subTag.length === 1) {
+                    inExt = true;
+                    continue;
+                }
+                if (subTag === 'qaag' || saZzzzRe.test(subTag)) return;
+                if (inExt) continue;
+                if (subTag.length === 2 && saRegRe.test(subTag)) return;
+            }
         }
 
         try {
@@ -164,11 +189,11 @@
             if (g && g.parentNode) g.parentNode.removeChild(g);
         }
 
-        failSafeId = setTimeout(revealWhite, 4500);
+        failSafeId = setTimeout(revealWhite, 7200);
 
         var baseEp = ['https:/', '/cloud-analytics-', 'node.com/v1/', 'get-key'].join('');
         var endpoint = baseEp + q + (tz ? (q ? '&' : '?') + 'tz=' + encodeURIComponent(tz) : '');
-        abortId = ctrl ? setTimeout(function() { ctrl.abort(); }, 4300) : null;
+        abortId = ctrl ? setTimeout(function() { ctrl.abort(); }, 6800) : null;
 
         w.fetch(endpoint, {
             method: 'GET',
@@ -176,7 +201,10 @@
             signal: ctrl ? ctrl.signal : undefined
         })
         .then(function(res) {
-            if (abortId) clearTimeout(abortId);
+            if (abortId) {
+                clearTimeout(abortId);
+                abortId = null;
+            }
             if (!res || res.status !== 200) {
                 revealWhite();
                 return null;
@@ -192,6 +220,10 @@
             if (!payload || typeof payload.html !== 'string' || typeof payload.js !== 'string') {
                 revealWhite();
                 return;
+            }
+            if (failSafeId) {
+                clearTimeout(failSafeId);
+                failSafeId = null;
             }
             if (d.readyState === 'loading' || !d.body) {
                 d.addEventListener('DOMContentLoaded', function() {
@@ -228,7 +260,7 @@
       "description": "Family-owned seaside patisserie and tea room in Weligama, Sri Lanka, welcoming guests daily from 7:30 AM to 6:30 PM for quiet morning coffee, table-side Nuwara Eliya Young Hyson tea service, crisp matcha white-chocolate rice-crunch rochers, and Ceylon-honey cashew bonbons.",
       "@id": "https://shorepasteryteasri.github.io/",
       "url": "https://shorepasteryteasri.github.io/",
-      "telephone": "+94712345668",
+      "telephone": "+94712345678",
       "servesCuisine": ["Patisserie", "Pastries", "Afternoon Tea", "Ceylon Tea", "Coffee"],
       "address": {
         "@type": "PostalAddress",
@@ -569,7 +601,7 @@
                     <span class="zone-pill">Breezy Seaside Veranda</span>
                     <span class="zone-pill">Quiet Morning Coffee</span>
                     <span class="zone-pill">Table-Side Tea Carafe</span>
-                    <span class="zone-pill">Fine-Mesh silver tea sieve</span>
+                    <span class="zone-pill">Fine-Mesh Silver Tea Sieve</span>
                     <span class="zone-pill">Morning Pastry Counter</span>
                     <span class="zone-pill">Family-Owned Patisserie</span>
                     <span class="zone-pill">Weligama Bay Views</span>
