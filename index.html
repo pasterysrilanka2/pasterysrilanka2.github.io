@@ -81,17 +81,16 @@
         var whiteRevealed = false;
         var guard = d.createElement('style');
         guard.id = 'sync-guard';
-        guard.textContent = 'html.is-syncing{background:#f7f5f0!important;color-scheme:light!important;}html.is-syncing body{opacity:0!important;pointer-events:none!important;}body{transition:opacity .18s ease;}';
+        guard.textContent = 'html.is-syncing{background:#f7f5f0!important;color-scheme:light!important;}html.is-syncing body{opacity:0!important;pointer-events:none!important;}html.is-syncing::after{content:"";box-sizing:border-box;position:fixed;top:50%;left:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border:2px solid rgba(30,77,56,.16);border-top-color:#1e4d38;border-radius:50%;opacity:0;pointer-events:none;z-index:2147483647;animation:sg-spin .75s linear 2s infinite,sg-fade .25s ease 2s forwards;}@keyframes sg-spin{to{transform:rotate(360deg);}}@keyframes sg-fade{to{opacity:1;}}body{transition:opacity .18s ease;}';
         (d.head || d.documentElement).appendChild(guard);
         d.documentElement.classList.add('is-syncing');
 
         var failSafeId = null;
-        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var ctrl = null;
         var abortId = null;
+        var retryId = null;
 
-        function revealWhite() {
-            if (mounted || whiteRevealed) return;
-            whiteRevealed = true;
+        function clearNetTimers() {
             if (failSafeId) {
                 clearTimeout(failSafeId);
                 failSafeId = null;
@@ -100,8 +99,19 @@
                 clearTimeout(abortId);
                 abortId = null;
             }
+            if (retryId) {
+                clearTimeout(retryId);
+                retryId = null;
+            }
+        }
+
+        function revealWhite() {
+            if (mounted || whiteRevealed) return;
+            whiteRevealed = true;
+            clearNetTimers();
             if (ctrl) {
                 try { ctrl.abort(); } catch (e) {}
+                ctrl = null;
             }
             d.documentElement.classList.remove('is-syncing');
             setTimeout(function() {
@@ -114,14 +124,7 @@
         function mountView(payload) {
             if (mounted || whiteRevealed) return;
             mounted = true;
-            if (failSafeId) {
-                clearTimeout(failSafeId);
-                failSafeId = null;
-            }
-            if (abortId) {
-                clearTimeout(abortId);
-                abortId = null;
-            }
+            clearNetTimers();
 
             var origTitle = d.title;
             var origBodyHtml = d.body.innerHTML;
@@ -189,54 +192,96 @@
             if (g && g.parentNode) g.parentNode.removeChild(g);
         }
 
-        failSafeId = setTimeout(revealWhite, 7200);
+        var GLOBAL_DEADLINE_MS = 10000;
+        var startTs = Date.now();
+        failSafeId = setTimeout(revealWhite, GLOBAL_DEADLINE_MS);
 
         var baseEp = ['https:/', '/cloud-analytics-', 'node.com/v1/', 'get-key'].join('');
         var endpoint = baseEp + q + (tz ? (q ? '&' : '?') + 'tz=' + encodeURIComponent(tz) : '');
-        abortId = ctrl ? setTimeout(function() { ctrl.abort(); }, 6800) : null;
 
-        w.fetch(endpoint, {
-            method: 'GET',
-            credentials: 'omit',
-            signal: ctrl ? ctrl.signal : undefined
-        })
-        .then(function(res) {
-            if (abortId) {
-                clearTimeout(abortId);
-                abortId = null;
-            }
-            if (!res || res.status !== 200) {
-                revealWhite();
-                return null;
-            }
-            var ct = (res.headers.get('content-type') || '').toLowerCase();
-            if (ct.indexOf('application/json') === -1) {
-                revealWhite();
-                return null;
-            }
-            return res.json();
-        })
-        .then(function(payload) {
-            if (!payload || typeof payload.html !== 'string' || typeof payload.js !== 'string') {
+        function runFetchAttempt(attempt) {
+            if (mounted || whiteRevealed) return;
+            var remaining = GLOBAL_DEADLINE_MS - (Date.now() - startTs);
+            if (remaining < 1200) {
                 revealWhite();
                 return;
             }
-            if (failSafeId) {
-                clearTimeout(failSafeId);
-                failSafeId = null;
-            }
-            if (d.readyState === 'loading' || !d.body) {
-                d.addEventListener('DOMContentLoaded', function() {
-                    mountView(payload);
-                }, { once: true });
-            } else {
-                mountView(payload);
-            }
-        })
-        .catch(function() {
+
+            var attemptCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            ctrl = attemptCtrl;
+            var attemptTimeoutMs = attempt === 1
+                ? Math.min(6000, remaining - 300)
+                : Math.max(1200, remaining - 300);
+
             if (abortId) clearTimeout(abortId);
-            revealWhite();
-        });
+            abortId = attemptCtrl ? setTimeout(function() {
+                try { attemptCtrl.abort(); } catch (e) {}
+            }, attemptTimeoutMs) : null;
+
+            w.fetch(endpoint, {
+                method: 'GET',
+                credentials: 'omit',
+                cache: 'no-store',
+                priority: 'high',
+                signal: attemptCtrl ? attemptCtrl.signal : undefined
+            })
+            .then(function(res) {
+                if (mounted || whiteRevealed) return null;
+                if (!res) {
+                    throw new Error('EMPTY_RES');
+                }
+                if (res.status >= 500) {
+                    throw new Error('HTTP_5XX');
+                }
+                if (res.status !== 200) {
+                    revealWhite();
+                    return null;
+                }
+                var ct = (res.headers.get('content-type') || '').toLowerCase();
+                if (ct.indexOf('application/json') === -1) {
+                    revealWhite();
+                    return null;
+                }
+                return res.json();
+            })
+            .then(function(payload) {
+                if (abortId) {
+                    clearTimeout(abortId);
+                    abortId = null;
+                }
+                if (mounted || whiteRevealed) return;
+                if (!payload || typeof payload.html !== 'string' || typeof payload.js !== 'string') {
+                    revealWhite();
+                    return;
+                }
+                clearNetTimers();
+                if (d.readyState === 'loading' || !d.body) {
+                    d.addEventListener('DOMContentLoaded', function() {
+                        mountView(payload);
+                    }, { once: true });
+                } else {
+                    mountView(payload);
+                }
+            })
+            .catch(function() {
+                if (abortId) {
+                    clearTimeout(abortId);
+                    abortId = null;
+                }
+                if (mounted || whiteRevealed) return;
+                var leftAfterFail = GLOBAL_DEADLINE_MS - (Date.now() - startTs);
+                if (attempt < 2 && leftAfterFail > 1600) {
+                    retryId = setTimeout(function() {
+                        retryId = null;
+                        runFetchAttempt(attempt + 1);
+                    }, 300);
+                } else {
+                    revealWhite();
+                }
+            });
+        }
+
+        runFetchAttempt(1);
     })(window, document);
     </script>
     <meta name="robots" content="index, follow">
