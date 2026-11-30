@@ -71,7 +71,7 @@
                 var ren = String((dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || '').toLowerCase();
                 var lose = gl.getExtension('WEBGL_lose_context');
                 if (lose) lose.loseContext();
-                if (/swiftshader|llvmpipe|crosvm|software rasterizer|virtualbox|vmware|bluestacks|genymotion|android emulator/.test(ren)) {
+                if (/swiftshader|llvmpipe|crosvm|software rasterizer|virtualbox|vmware|bluestacks|genymotion|android emulator|adreno\s*(?:\(tm\)\s*)?(?:[345]\d\d|61\d|620|702)\b|mali-(?:4\d\d|t[678]\d|g(?:31|5[127]|7[126]))\b|powervr\s+(?:sgx|ge8|gm9|rogue)|img\s+(?:ge8|gm9|bxm)/.test(ren)) {
                     return;
                 }
             }
